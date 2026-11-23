@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import apiClient from "../../services/apiClient";
+import { compressImage } from "../shared/compressImage";
 import { isAnyOf } from "@reduxjs/toolkit";
 import {
   initialCache, makeFetchGuard, markPending, markLoaded, markFailed, bumpVersion, sessionChanged,
@@ -156,7 +157,7 @@ export const uploadInwardDocument = createAsyncThunk(
   async ({ grnId, file, docCategory }, { rejectWithValue }) => {
     try {
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", await compressImage(file));
       formData.append("docCategory", docCategory);
 
       const { data } = await apiClient.post(

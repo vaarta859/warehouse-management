@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import apiClient from "../../services/apiClient";
+import { compressImage } from "../shared/compressImage";
 import { isAnyOf } from "@reduxjs/toolkit";
 import {
   initialCache, makeFetchGuard, markPending, markLoaded, markFailed, bumpVersion, sessionChanged,
@@ -205,7 +206,7 @@ export const uploadOutwardProof = createAsyncThunk(
       else if (companyId) formData.append("companyId", companyId);
       formData.append("outwardId", outwardId);
       if (kind) formData.append("kind", kind); // "pi" -> saved as PI.<ext>; no kind -> saved as payment.<ext>
-      formData.append("file", file);
+      formData.append("file", await compressImage(file));
       const { data } = await apiClient.post("/api/upload", formData, {
         headers: { "Content-Type": "multipart/form-data" },
       });
@@ -405,7 +406,7 @@ export const uploadOutwardDocument = createAsyncThunk(
   async ({ outwardId, file, docCategory }, { rejectWithValue }) => {
     try {
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", await compressImage(file));
       formData.append("docCategory", docCategory);
 
       const { data } = await apiClient.post(

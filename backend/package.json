@@ -26,8 +26,10 @@
     "html5-qrcode": "^2.3.8",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.3.0",
+    "pdf-lib": "^1.17.1",
     "prisma": "^6.19.3",
     "react-redux": "^9.3.0",
+    "sharp": "^0.35.5",
     "zod": "^4.6.0"
   }
 }
