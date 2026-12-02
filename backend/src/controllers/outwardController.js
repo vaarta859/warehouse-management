@@ -5,6 +5,7 @@ import { supabase, SUPABASE_BUCKET } from "../config/supabase.js";
 import { recordAuditLog, recordAuditLogs, diffFields, diffItems, describeItem } from "../utils/auditLog.js";
 import { storeOutwardFiles } from "./documentController.js";
 import { outwardFolder, tempProofFolder } from "../utils/outwardWorkflow.js";
+import { fileLinkPath, wantsPermanentLink } from "../utils/fileLinks.js";
 import { findUnknownProducts, unknownProductsMessage, withSerialModes } from "../utils/productCatalog.js";
 import { getWarehouseStock, getWarehouseStockBreakdown, stockKey, OUTWARD_STOCK_SOURCES, findShortages, shortageMessage, effectiveOutwardQty } from "../utils/stock.js";
 import { canonicalOutwardType } from "../utils/serialSources.js";
@@ -1926,6 +1927,8 @@ export async function downloadItemProof(req, res) {
     });
     if (!item || item.minId !== req.params.id || !item.proofFileKey) return res.status(404).json({ message: "No proof file for this item" });
     await assertEntryVisible(req, item.min);
+    // ?permanent=1 -> a link that never expires (used by the Excel export); access was already checked above.
+    if (wantsPermanentLink(req)) return res.json({ data: { url: fileLinkPath({ t: "proof", id: item.minId, itemId: item.id }) } });
 
     const asDownload = req.query.download === "1" || req.query.download === "true";
     const { data, error } = await supabase.storage
@@ -1949,6 +1952,7 @@ export async function downloadPiFile(req, res) {
     });
     if (!min || !min.piFileKey) return res.status(404).json({ message: "No PI file for this entry" });
     await assertEntryVisible(req, min);
+    if (wantsPermanentLink(req)) return res.json({ data: { url: fileLinkPath({ t: "pi", id: min.id }) } });
 
     const asDownload = req.query.download === "1" || req.query.download === "true";
     const base = min.piFileKey.split("/").pop();

@@ -1,8 +1,8 @@
 // Shrinks phone-camera photos before upload so saving is fast on slow networks.
 // PDFs, tiny images and anything that fails to compress are returned untouched.
-const MAX_SIDE = 1600;
-const QUALITY = 0.72;
-const SKIP_BELOW = 400 * 1024;
+const MAX_SIDE = 1400;
+const QUALITY = 0.6;
+const SKIP_BELOW = 150 * 1024;
 
 export async function compressImage(file) {
   try {

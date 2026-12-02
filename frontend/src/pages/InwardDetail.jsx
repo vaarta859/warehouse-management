@@ -34,6 +34,16 @@ import {
 } from "../features/inward/inwardSlice";
 import { REQUIRED_DOCUMENTS } from "../features/inward/inwardHelpers";
 import { createPdfDocument } from "../features/shared/pdfExport";
+import { downloadXlsx, buildSingleSheet, fetchDocumentLinks } from "../features/shared/xlsxExport";
+
+// Show the actual time the inward was created. refDocDate/inwardDateTime are saved
+// date-only (midnight UTC), which renders as 5:30 am in IST, so they are only a fallback.
+const formatInwardDateTime = (inward) => {
+  const raw = inward?.createdAt || inward?.inwardDateTime || inward?.refDocDate;
+  if (!raw) return "-";
+  const d = new Date(raw);
+  return isNaN(d.getTime()) ? "-" : d.toLocaleString("en-IN");
+};
 
 function downloadInwardPdf(inward, items, documents) {
   const doc = createPdfDocument();
@@ -46,7 +56,7 @@ function downloadInwardPdf(inward, items, documents) {
     ["Company", inward.companyName || inward.warehouse?.company?.name || "-"],
     ["Supplier / Customer", inward.supplierName || "-"],
     ["Inward Type", inward.inwardType || "-"],
-    ["Inward Date & Time", inward.inwardDateTime ? new Date(inward.inwardDateTime).toLocaleString("en-IN") : (inward.refDocDate ? new Date(inward.refDocDate).toLocaleString("en-IN") : "-")],
+    ["Inward Date & Time", formatInwardDateTime(inward)],
     ["Created By", inward.createdBy?.name || inward.createdBy?.email || "-"],
   ]);
   const refs = Array.isArray(inward.referenceDocuments) && inward.referenceDocuments.length
@@ -69,6 +79,50 @@ function downloadInwardPdf(inward, items, documents) {
   });
   doc.paragraph(`Remarks: ${inward.remarks || "-"}`);
   doc.save(inward.grnNumber || "inward-details");
+}
+
+// Excel version of the PDF: Details, Reference Documents, Items (+ serials) and Documents, where every
+// uploaded file gets a clickable link so the files can be opened straight from the sheet.
+async function downloadInwardXlsx(inward, items, documents, serialsByRow) {
+  const links = await fetchDocumentLinks(documents);
+  const refs = Array.isArray(inward.referenceDocuments) && inward.referenceDocuments.length
+    ? inward.referenceDocuments
+    : (inward.refDocNumber ? [{ refDocType: inward.refDocType, refDocNumber: inward.refDocNumber }] : []);
+  const hasSerials = items.some((_, i) => (serialsByRow[i] || []).length);
+  downloadXlsx(inward.grnNumber || "inward-details", [
+    buildSingleSheet("Inward Details", [
+      {
+        title: "Inward Information",
+        header: ["GRN Number", "Status", "Company", "Supplier / Customer", "Inward Type", "Warehouse", "Entry Status", "Inward Date & Time", "Created By", "Remarks"],
+        rows: [[
+          inward.grnNumber || "-",
+          inward.status || "Pending",
+          inward.companyName || inward.warehouse?.company?.name || "-",
+          inward.supplierName || "-",
+          inward.inwardType || "-",
+          inward.warehouse?.name || inward.warehouseName || "-",
+          String(inward.entryStatus || "COMPLETE").toUpperCase() === "PARTIAL" ? "Partial" : "Complete",
+          formatInwardDateTime(inward),
+          inward.createdBy?.name || inward.createdBy?.email || "-",
+          inward.remarks || "-",
+        ]],
+      },
+      ...(refs.length ? [{ title: "Reference Documents", header: ["Reference Type", "Reference No."], rows: refs.map((r) => [r.refDocType || "-", r.refDocNumber || "-"]) }] : []),
+      {
+        title: "Items",
+        header: ["#", "Category", "SKU / Model", "Qty", "UOM", ...(hasSerials ? ["Serial Numbers"] : [])],
+        rows: items.map((x, i) => [i + 1, x.category || "-", x.sku || "-", Number(x.quantity || 0), x.uom || "-", ...(hasSerials ? [(serialsByRow[i] || []).map((r) => r.serialNo).join(", ")] : [])]),
+      },
+      {
+        title: "Documents",
+        header: ["Document", "Link", "Uploaded On"],
+        rows: documents.map((d, i) => {
+          const name = d.fileName || (d.fileKey ? String(d.fileKey).split("/").pop() : "Document");
+          return [d.docCategory || "Document", links[i] ? { text: name, link: links[i] } : `${name} (link unavailable)`, d.uploadedAt ? new Date(d.uploadedAt).toLocaleString("en-IN") : "-"];
+        }),
+      },
+    ]),
+  ]);
 }
 
 export default function InwardDetail() {
@@ -310,6 +364,7 @@ export default function InwardDetail() {
               <button type="button" onClick={() => setShowDeleteEntry(true)} className="flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 sm:text-sm"><Trash2 size={15} /> Delete</button>
               )}
               <button type="button" onClick={() => downloadInwardPdf(inward, items, documents)} className="flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 sm:text-sm"><Download size={15} /> Download</button>
+              <button type="button" onClick={() => downloadInwardXlsx(inward, items, documents, serialsByRow).catch(() => toast.error("Unable to create the Excel file."))} className="flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 sm:text-sm"><Download size={15} /> Excel</button>
             </div>
 
             {String(inward.entryStatus || "").toUpperCase() === "PARTIAL" && (
@@ -337,7 +392,7 @@ export default function InwardDetail() {
             <Info icon={<User size={18} />} label="Company" value={inward.companyName || inward.warehouse?.company?.name || "-"} />
             <Info icon={<User size={18} />} label="Supplier" value={inward.supplierName || "-"} />
             <Info icon={<Package size={18} />} label="Inward Type" value={inward.inwardType || "-"} />
-            <Info icon={<Calendar size={18} />} label="Inward Date & Time" value={inward.inwardDateTime ? new Date(inward.inwardDateTime).toLocaleString("en-IN") : (inward.refDocDate ? new Date(inward.refDocDate).toLocaleString("en-IN") : "-")} />
+            <Info icon={<Calendar size={18} />} label="Inward Date & Time" value={formatInwardDateTime(inward)} />
 
             <Info label="Created By" value={inward.createdBy?.name || inward.createdBy?.email || "-"} />
             <Info

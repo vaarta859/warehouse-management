@@ -2,6 +2,7 @@ import prisma from "../config/prisma.js";
 import { getWarehouseCompanies, allCompaniesInactive, sharesCompany } from "../utils/warehouseCompanies.js";
 import { supabase, SUPABASE_BUCKET } from "../config/supabase.js";
 import { recordAuditLog } from "../utils/auditLog.js";
+import { fileLinkPath, wantsPermanentLink } from "../utils/fileLinks.js";
 import { isFinanceSide, getUserCompanyIds, getManagerCompanyIds, WAREHOUSE_VISIBLE_STATUSES, STATUS, outwardFolder, isAccountDocCategory, isInvoiceDocCategory, hasReleaseDocument, ACCOUNT_DOC_STATUSES, isApprovedStatus, isDispatchedStatus, syncApprovedStage } from "../utils/outwardWorkflow.js";
  
 // assertLinkedEntryAccess used to be 3 sequential round-trips (entry, then
@@ -261,6 +262,8 @@ export async function downloadDocument(req, res) {
     // ?download=1 -> the link forces a file download (Content-Disposition: attachment); otherwise it opens in the browser.
     const asDownload = req.query.download === "1" || req.query.download === "true";
     const fileName = String(document.fileKey).split("/").pop() || "document";
+    // ?permanent=1 -> a link that never expires (used by the Excel export); access was already checked above.
+    if (wantsPermanentLink(req)) return res.json({ message: "Download link created", data: { url: fileLinkPath({ t: "doc", id: document.id }) } });
     const { data, error } = await supabase.storage
       .from(SUPABASE_BUCKET)
       .createSignedUrl(document.fileKey, 60 * 5, asDownload ? { download: fileName } : undefined);

@@ -9,6 +9,7 @@ import inwardRoutes from "./routes/inwardRoutes.js";
 import outwardRoutes from "./routes/outwardRoutes.js";
 import uploadRoutes from "./routes/uploadRoutes.js";
 import documentRoutes from "./routes/documentRoutes.js";
+import { openFileLink } from "./controllers/fileLinkController.js";
 import warehouseRoutes from "./routes/warehouseRoutes.js";
 import companyRoutes from "./routes/companyRoutes.js";
 import reportRoutes from "./routes/reportRoutes.js";
@@ -66,6 +67,8 @@ app.use("/api/users", userRoutes);
 app.use("/api/grn", inwardRoutes);
 app.use("/api/outward", outwardRoutes);
 app.use("/api/upload", uploadRoutes);
+// Permanent file links (Excel export). Public on purpose: the signed token in the link is the permission.
+app.get("/api/files/open", openFileLink);
 app.use("/api/documents", documentRoutes);
 app.use("/api/warehouses", warehouseRoutes);
 app.use("/api/companies", companyRoutes);

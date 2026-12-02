@@ -57,6 +57,7 @@ import {
 import { needsSerials, serialKey, withSerialMode } from "../features/outward/serialHelpers";
 import useProducts from "../features/product/useProducts";
 import { downloadOutwardPdf } from "../features/outward/outwardPdf";
+import { downloadOutwardXlsx } from "../features/outward/outwardXlsx";
 import OutwardDocuments from "../components/OutwardDocuments";
 import AccountOutwardPanel from "../components/AccountOutwardPanel";
 import DeleteEntryModal from "../components/DeleteEntryModal";
@@ -354,9 +355,12 @@ export default function OutwardDetail() {
               {canDelete && (
                 <button type="button" onClick={() => setShowDeleteEntry(true)} className="flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2 py-1.5 text-[11px] sm:px-3 sm:py-2 font-semibold text-red-600 hover:bg-red-50 sm:text-sm"><Trash2 size={15} /> Delete</button>
               )}
-              {/* Download: only once the entry is fully dispatched, and only for the admin / warehouse manager. Sales and Account never get it. */}
-              {dispatched && received && (isSuperAdmin || isWarehouse || isSales) && (
+              {/* Download (PDF / Excel): available from the moment the entry is created, at every step, for the admin / warehouse manager / Sales. Account never gets it. The files only hold what this role can see at the current step. */}
+              {(isSuperAdmin || isWarehouse || isSales) && (
+                <>
                 <button type="button" aria-label="Download PDF" title="Download PDF" onClick={() => downloadOutwardPdf(outward, items, docsStage && showDocuments ? documentRows : [], currentStatus, { includeDispatch: showDispatchInfo || showDocuments, includeCost: showCost })} className="flex items-center gap-1.5 rounded-lg border border-gray-200 px-2 py-1.5 text-[11px] sm:px-3 sm:py-2 font-medium text-gray-700 hover:bg-gray-50 sm:text-sm"><Download size={15} /><span className="hidden sm:inline">Download</span></button>
+              <button type="button" aria-label="Download Excel" title="Download Excel" onClick={() => downloadOutwardXlsx(outward, items, serialsByRow, documents, { status: currentStatus, isDirect, showCost, showDispatchInfo, showDocuments, transportSubmitted, received, dispatched, workflow, isSuperAdmin }).catch(() => toast.error("Unable to create the Excel file."))} className="flex items-center gap-1.5 rounded-lg border border-gray-200 px-2 py-1.5 text-[11px] sm:px-3 sm:py-2 font-medium text-gray-700 hover:bg-gray-50 sm:text-sm"><Download size={15} /><span className="hidden sm:inline">Excel</span></button>
+                </>
               )}
             </div>
 
