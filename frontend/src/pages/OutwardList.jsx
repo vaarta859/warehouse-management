@@ -524,7 +524,7 @@ export default function Outward() {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1000px] whitespace-nowrap text-left">
+              <table className="w-full min-w-[1100px] whitespace-nowrap text-left">
                 <thead className="bg-gray-50">
                   <tr>
                     <th className="px-3 py-3 text-[10px] font-semibold uppercase tracking-wide text-gray-500">w-id</th>
@@ -532,6 +532,7 @@ export default function Outward() {
                     <th className="px-3 py-3 text-[10px] font-semibold uppercase tracking-wide text-gray-500">Customer</th>
                     <th className="px-3 py-3 text-[10px] font-semibold uppercase tracking-wide text-gray-500">Company</th>
                     {showCost && <th className="px-3 py-3 text-[10px] font-semibold uppercase tracking-wide text-gray-500">PI amount</th>}
+                    {showCost && <th className="px-3 py-3 text-[10px] font-semibold uppercase tracking-wide text-gray-500">PI no.</th>}
                     <th className="px-3 py-3 text-[10px] font-semibold uppercase tracking-wide text-gray-500">Date & time</th>
                     <th className="px-3 py-3 text-[10px] font-semibold uppercase tracking-wide text-gray-500">Status</th>
                     <th className="px-3 py-3"></th>
@@ -556,6 +557,11 @@ export default function Outward() {
                       {showCost && (
                         <td className="px-3 py-4">
                           <span className="text-xs font-medium text-gray-800">{formatMoney(item.piAmount)}</span>
+                        </td>
+                      )}
+                      {showCost && (
+                        <td className="px-3 py-4">
+                          <span className="text-[11px] text-gray-700">{item.piNumber || "-"}</span>
                         </td>
                       )}
                       <td className="px-3 py-4">
@@ -680,6 +686,12 @@ export default function Outward() {
                             <>
                               <span>·</span>
                               <span>{formatMoney(item.piAmount)}</span>
+                              {showCost && item.piNumber && (
+                                <>
+                                  <span>·</span>
+                                  <span className="truncate">PI {item.piNumber}</span>
+                                </>
+                              )}
                             </>
                           )}
                           {item.serials > 0 && (
