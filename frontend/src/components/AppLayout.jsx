@@ -1,10 +1,13 @@
 import { Suspense, useEffect, useRef } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useDispatch, useSelector } from "react-redux";
 import Navbar from "./Navbar";
 import Sidebar from "./Sidebar";
 import RouteFallback from "./RouteFallback";
 import { prefetchRoute } from "../routes/lazyPages";
 import { forgetPersistedState } from "../features/shared/usePersistedState";
+import { fetchMe } from "../features/auth/authSlice";
+import { canSeeSection } from "../features/auth/sectionAccess";
 
 // Derives which sidebar/bottom-nav item should be highlighted
 // from the actual URL, instead of local component state - this
@@ -40,6 +43,26 @@ const BACK_PARENT = {
 export default function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const currentUser = useSelector((state) => state.auth.user);
+
+  // Reload the signed-in user once, so a change a Super Admin made to this user's
+  // Inward / Outward access shows up without logging out and in again.
+  useEffect(() => {
+    dispatch(fetchMe());
+  }, [dispatch]);
+
+  // If the page open now was switched off for this user, go to the dashboard.
+  useEffect(() => {
+    const section = location.pathname.startsWith("/inward")
+      ? "inward"
+      : location.pathname.startsWith("/outward")
+        ? "outward"
+        : null;
+    if (section && currentUser && !canSeeSection(currentUser, section)) {
+      navigate("/dashboard", { replace: true });
+    }
+  }, [location.pathname, currentUser, navigate]);
 
   const active = getActiveKey(location.pathname);
   const mainRef = useRef(null);

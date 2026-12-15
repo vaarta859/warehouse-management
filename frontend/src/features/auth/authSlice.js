@@ -120,7 +120,7 @@ export const updateUserRole = createAsyncThunk(
   }
 );
 
-// PATCH /api/users/:id — only name, email and password are accepted by backend.
+// PATCH /api/users/:id — name, email, password and (Super Admin only) canViewInward / canViewOutward.
 export const updateUser = createAsyncThunk(
   "auth/updateUser",
   async ({ id, ...fields }, { rejectWithValue }) => {
@@ -249,8 +249,9 @@ const authSlice = createSlice({
         state.error = action.payload || "Login failed";
       })
       .addCase(fetchMe.fulfilled, (state, action) => {
-        state.user = action.payload;
-        localStorage.setItem("user", JSON.stringify(action.payload));
+        // Merge: /auth/me doesn't return warehouseAccess, which login stored.
+        state.user = { ...state.user, ...action.payload };
+        localStorage.setItem("user", JSON.stringify(state.user));
       })
       .addCase(fetchMe.rejected, (state, action) => {
         state.error = action.payload || "Failed to load account";

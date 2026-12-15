@@ -14,7 +14,9 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useSelector } from "react-redux";
 import { prefetchRoute } from "../routes/lazyPages";
+import { canSeeSection } from "../features/auth/sectionAccess";
 
 const BASE_ITEMS = [
   {
@@ -59,16 +61,25 @@ export default function Sidebar({
   const navigate = useNavigate();
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  let user = null;
+  // Prefer the live Redux user (updates right after /auth/me refreshes it); fall back to localStorage.
+  const reduxUser = useSelector((state) => state.auth.user);
+  let user = reduxUser;
 
-  try {
-    user = JSON.parse(localStorage.getItem("user"));
-  } catch {}
+  if (!user) {
+    try {
+      user = JSON.parse(localStorage.getItem("user"));
+    } catch {}
+  }
 
   const role = user?.role;
 
-  // Sales and Account see dashboard, inward (view only), outward and reports.
-  const navItems = BASE_ITEMS;
+  // Inward / Outward only show for users a Super Admin gave that access to
+  // (User Management -> Edit user). Everyone else never sees the menu item.
+  const navItems = BASE_ITEMS.filter(
+    ({ key }) =>
+      (key !== "inward" || canSeeSection(user, "inward")) &&
+      (key !== "outward" || canSeeSection(user, "outward")),
+  );
 
   // System Configuration items according to role
   const systemConfigItems =

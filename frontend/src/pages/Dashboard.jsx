@@ -33,6 +33,7 @@ import {
 } from "../features/warehouse/warehouseSlice";
 
 import { formatGrn } from "../features/inward/inwardHelpers";
+import { canSeeSection } from "../features/auth/sectionAccess";
 import {
   formatOutwardEntry,
   getStatusStyle,
@@ -126,6 +127,9 @@ export default function Dashboard() {
   const user = useSelector((state) => state.auth.user);
 
   const role = user?.role;
+  // Menu access set in User Management (Inward / Outward).
+  const showInward = canSeeSection(user, "inward");
+  const showOutward = canSeeSection(user, "outward");
 
   // Warehouse managers see only the warehouse they switched to in the navbar.
   const scopedWarehouseId =
@@ -136,39 +140,43 @@ export default function Dashboard() {
   // ===================================================
 
   useEffect(() => {
-    dispatch(fetchInwardList({ warehouseId: scopedWarehouseId, pageSize: 100 }));
-    dispatch(fetchOutwardList({ warehouseId: scopedWarehouseId, pageSize: 100 }));
+    // Skip a list the user has no access to (the server would answer 403).
+    if (showInward) dispatch(fetchInwardList({ warehouseId: scopedWarehouseId, pageSize: 100 }));
+    if (showOutward) dispatch(fetchOutwardList({ warehouseId: scopedWarehouseId, pageSize: 100 }));
     dispatch(fetchWarehouses({ search: "" }));
-  }, [dispatch, user?.companyId, role, scopedWarehouseId]);
+  }, [dispatch, user?.companyId, role, scopedWarehouseId, showInward, showOutward]);
 
   // Counts of ALL outward entries by status (the lists above hold only the newest 100).
   const [statusCounts, setStatusCounts] = useState(null);
   useEffect(() => {
+    if (!showOutward) return undefined;
     let cancelled = false;
     apiClient
       .get("/api/outward/summary", { params: { warehouseId: scopedWarehouseId } })
       .then(({ data }) => { if (!cancelled) setStatusCounts(data?.data?.byStatus || null); })
       .catch(() => { if (!cancelled) setStatusCounts(null); });
     return () => { cancelled = true; };
-  }, [user?.companyId, role, scopedWarehouseId]);
+  }, [user?.companyId, role, scopedWarehouseId, showOutward]);
 
   // ===================================================
   // PERMISSIONS
   // ===================================================
 
   const canInward = useMemo(() => {
+    if (!showInward) return false;
     if (role === "SALES" || role === "ACCOUNT") return false;
     if (role !== "WAREHOUSE_MANAGER") return true;
     return (user?.warehouseAccess || []).some((a) =>
       typeof a.effectiveCanInward === "boolean" ? a.effectiveCanInward : !!a.canInward
     );
-  }, [user, role]);
+  }, [user, role, showInward]);
 
   const canOutward = useMemo(() => {
     // Only Sales and Super Admin create outward entries
+    if (!showOutward) return false;
     if (role === "SALES" || role === "SUPER_ADMIN") return true;
     return false;
-  }, [role]);
+  }, [role, showOutward]);
 
   // ===================================================
   // DERIVED DATA

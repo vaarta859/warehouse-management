@@ -52,6 +52,8 @@ export async function signup(req, res) {
       password,
       role,
       warehouseAccess,
+      canViewInward,
+      canViewOutward,
     } = req.body;
 
     // Companies — SUPER_ADMIN isn't scoped to any company.
@@ -195,6 +197,9 @@ export async function signup(req, res) {
         email: email.trim(),
         passwordHash,
         role,
+        // Sidebar access: Inward / Outward are visible unless explicitly switched off.
+        canViewInward: canViewInward !== false,
+        canViewOutward: canViewOutward !== false,
         // Primary company (first selected) kept for backward compatibility.
         companyId: companyIds[0] || null,
         companies: companyIds.length
@@ -211,6 +216,8 @@ export async function signup(req, res) {
         email: true,
         role: true,
         companyId: true,
+        canViewInward: true,
+        canViewOutward: true,
         companies: USER_COMPANIES_SELECT,
         warehouseAccess: {
           select: {
@@ -296,6 +303,8 @@ export async function login(req, res) {
         role: true,
         companyId: true,
         isActive: true,
+        canViewInward: true,
+        canViewOutward: true,
         companies: USER_COMPANIES_SELECT,
         passwordHash: true,
         warehouseAccess: {
@@ -405,6 +414,8 @@ export async function me(req, res) {
         email: true,
         role: true,
         companyId: true,
+        canViewInward: true,
+        canViewOutward: true,
         companies: USER_COMPANIES_SELECT,
       },
     });
@@ -682,6 +693,8 @@ export async function updateUserRole(req, res) {
           role: true,
           companyId: true,
           isActive: true,
+          canViewInward: true,
+          canViewOutward: true,
           companies: USER_COMPANIES_SELECT,
           warehouseAccess: {
             select: {
@@ -735,7 +748,7 @@ export async function updateUserRole(req, res) {
 
 export async function updateUser(req, res) {
   try {
-    const { name, email, password } = req.body;
+    const { name, email, password, canViewInward, canViewOutward } = req.body;
 
     // ---------------------------------------------
     // Find target user
@@ -815,6 +828,26 @@ export async function updateUser(req, res) {
     if (email !== undefined) data.email = email.trim();
     if (passwordHash !== undefined) data.passwordHash = passwordHash;
 
+    // Inward / Outward sidebar access - only a Super Admin may change it
+    // (a user must not be able to give themselves access through their own profile).
+    if (canViewInward !== undefined || canViewOutward !== undefined) {
+      if (req.user.role !== "SUPER_ADMIN") {
+        return res.status(403).json({
+          message: "Only a Super Admin can change Inward / Outward access",
+        });
+      }
+      if (
+        (canViewInward !== undefined && typeof canViewInward !== "boolean") ||
+        (canViewOutward !== undefined && typeof canViewOutward !== "boolean")
+      ) {
+        return res.status(400).json({
+          message: "canViewInward and canViewOutward must be true or false",
+        });
+      }
+      if (canViewInward !== undefined) data.canViewInward = canViewInward;
+      if (canViewOutward !== undefined) data.canViewOutward = canViewOutward;
+    }
+
     // ---------------------------------------------
     // Update user
     // ---------------------------------------------
@@ -831,6 +864,8 @@ export async function updateUser(req, res) {
         role: true,
         companyId: true,
         isActive: true,
+        canViewInward: true,
+        canViewOutward: true,
         createdAt: true,
       },
     });
@@ -885,6 +920,8 @@ export async function listUsers(req, res) {
         role: true,
         companyId: true,
         isActive: true,
+        canViewInward: true,
+        canViewOutward: true,
         createdAt: true,
         company: {
           select: { id: true, name: true, code: true },

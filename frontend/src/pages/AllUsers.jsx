@@ -82,6 +82,9 @@ export default function AllUsers() {
   const [role, setRole] = useState("");
   const [companyIdsForRole, setCompanyIdsForRole] = useState(companyId ? [companyId] : []);
   const [formError, setFormError] = useState("");
+  // Sidebar access: may this user see Inward / Outward in the menu?
+  const [canViewInward, setCanViewInward] = useState(true);
+  const [canViewOutward, setCanViewOutward] = useState(true);
 
   useEffect(() => {
     dispatch(getAllUsers({ companyId }));
@@ -114,6 +117,8 @@ export default function AllUsers() {
     const ids = userCompanyIds(user);
     setCompanyIdsForRole(ids.length ? ids : companyId ? [companyId] : []);
     setSalesWarehouseIds((user.warehouseAccess || []).map((a) => a.warehouseId));
+    setCanViewInward(user.canViewInward !== false);
+    setCanViewOutward(user.canViewOutward !== false);
     if (currentUser?.role === "SUPER_ADMIN") dispatch(fetchWarehouses());
     setFormError("");
   };
@@ -158,6 +163,11 @@ export default function AllUsers() {
       email: form.email.trim().toLowerCase(),
     };
     if (form.password) profilePayload.password = form.password;
+    // Inward / Outward menu access (Super Admin only; Super Admin users always see both).
+    if (currentUser?.role === "SUPER_ADMIN" && role !== "SUPER_ADMIN") {
+      profilePayload.canViewInward = canViewInward;
+      profilePayload.canViewOutward = canViewOutward;
+    }
     const profileResult = await dispatch(updateUser(profilePayload));
     if (updateUser.rejected.match(profileResult))
       return setFormError(profileResult.payload || "Failed to update user");
@@ -518,6 +528,27 @@ export default function AllUsers() {
                     onChange={setCompanyIdsForRole}
                   />
                 )}
+                {role !== "SUPER_ADMIN" && currentUser?.role === "SUPER_ADMIN" && (
+                  <div className="border-t pt-4">
+                    <h3 className="text-sm font-semibold text-gray-900">Menu access</h3>
+                    <p className="mt-0.5 mb-3 text-xs text-gray-500">
+                      Choose which sections this user can see in the sidebar. A section that is
+                      switched off is hidden and cannot be opened.
+                    </p>
+                    <div className="space-y-2">
+                      <AccessToggle
+                        label="Inward"
+                        checked={canViewInward}
+                        onChange={setCanViewInward}
+                      />
+                      <AccessToggle
+                        label="Outward"
+                        checked={canViewOutward}
+                        onChange={setCanViewOutward}
+                      />
+                    </div>
+                  </div>
+                )}
                 {["SALES", "ACCOUNT", "WAREHOUSE_MANAGER"].includes(role) && currentUser?.role === "SUPER_ADMIN" && (
                   <div className="border-t pt-4">
                     <h3 className="text-sm font-semibold text-gray-900">Warehouse access</h3>
@@ -581,6 +612,19 @@ export default function AllUsers() {
                       userCompanies(selected).length
                         ? userCompanies(selected).map((c) => c.name).join(", ")
                         : "Unassigned"
+                    }
+                  />
+                  <Info
+                    label="Menu access"
+                    value={
+                      selected.role === "SUPER_ADMIN"
+                        ? "Inward, Outward"
+                        : [
+                            selected.canViewInward !== false && "Inward",
+                            selected.canViewOutward !== false && "Outward",
+                          ]
+                            .filter(Boolean)
+                            .join(", ") || "None"
                     }
                   />
                 </div>
@@ -670,6 +714,26 @@ function Field({ label, value, onChange, type = "text", disabled = false }) {
           </button>
         )}
       </div>
+    </label>
+  );
+}
+function AccessToggle({ label, checked, onChange }) {
+  return (
+    <label className="flex items-center gap-3 rounded-xl border border-gray-200 p-3 cursor-pointer">
+      <input
+        type="checkbox"
+        className="h-4 w-4"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className="text-sm font-medium text-gray-800">Can see {label}</span>
+      <span
+        className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-medium ${
+          checked ? "bg-green-50 text-green-700" : "bg-gray-100 text-gray-500"
+        }`}
+      >
+        {checked ? "Visible" : "Hidden"}
+      </span>
     </label>
   );
 }

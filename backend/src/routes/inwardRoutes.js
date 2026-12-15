@@ -24,6 +24,8 @@ import authorize from "../middleware/authorize.js";
 
 import requireWarehouseAccess from "../middleware/requireWarehouseAccess.js";
 
+import requireSectionAccess from "../middleware/requireSectionAccess.js";
+
 import {
   upload,
 } from "../middleware/uploadMiddleware.js";
@@ -36,6 +38,9 @@ const router = express.Router();
 // =====================================================
 
 router.use(authenticate);
+
+// Users whose Inward access was switched off in User Management get 403 on every inward route.
+router.use(requireSectionAccess("inward"));
 
 // Sales / Account can only VIEW inward (list, detail, history, lookups).
 // Every write route below is restricted to SUPER_ADMIN / WAREHOUSE_MANAGER.

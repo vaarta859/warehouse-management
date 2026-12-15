@@ -28,6 +28,7 @@ import {
 import { uploadOutwardDocument } from "../controllers/documentController.js";
 import authenticate from "../middleware/authenticate.js";
 import authorize from "../middleware/authorize.js";
+import requireSectionAccess from "../middleware/requireSectionAccess.js";
 import loadEntryPermissions from "../middleware/loadEntryPermissions.js";
 import { upload } from "../middleware/uploadMiddleware.js";
 
@@ -49,6 +50,8 @@ import { upload } from "../middleware/uploadMiddleware.js";
  */
 const router = express.Router();
 router.use(authenticate);
+// Users whose Outward access was switched off in User Management get 403 on every outward route.
+router.use(requireSectionAccess("outward"));
 // Which warehouses this manager may update / delete outward entries on (empty for everyone else).
 router.use(loadEntryPermissions);
 
