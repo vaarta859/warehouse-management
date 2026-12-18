@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import nodemailer from "nodemailer";
 import prisma from "../config/prisma.js";
 import { supabase, SUPABASE_BUCKET } from "../config/supabase.js";
 import { recordAuditLog } from "./auditLog.js";
 import { isInvoiceDocCategory } from "./outwardWorkflow.js";
+import { loadMailSettings } from "./mailSettings.js";
 
 /**
  * =========================================================
@@ -18,7 +20,21 @@ import { isInvoiceDocCategory } from "./outwardWorkflow.js";
  *   the new address gets every invoice of the entry.
  * It never throws: a mail problem must not fail the Account's "Submit".
  *
- * .env settings: BREVO_API_KEY, MAIL_FROM_EMAIL, MAIL_FROM_NAME (see brevoSend below)
+ * Sales / Super admin can edit the mail with the mail button on the outward list page: CC, BCC, subject, body and
+ * extra attachments are saved once (a small file in storage, see mailSettings.js - no database table) and used for
+ * every invoice mail. Nothing saved = the default mail below. It always goes to the entry's "Bill to - Email".
+ *
+ * HOW IT IS SENT (.env) - pick ONE:
+ *
+ *   A) Brevo HTTPS API  (works on Render's FREE plan, which blocks SMTP ports 25 / 465 / 587)
+ *        BREVO_API_KEY      API key from Brevo > Settings > SMTP & API > API Keys (NOT the SMTP key)
+ *        MAIL_FROM_EMAIL    a sender that is "Verified" in Brevo, e.g. care@etricapower.com
+ *        MAIL_FROM_NAME     e.g. ETRICA POWER
+ *      Brevo > Security > Authorised IPs: blocking must be OFF (Render's IP changes), or the API answers 401.
+ *
+ *   B) SMTP  (used only when BREVO_API_KEY is not set; needs a host that allows SMTP ports)
+ *        SMTP_HOST, SMTP_PORT (587 default), SMTP_USER, SMTP_PASS
+ *        MAIL_FROM   e.g.  "Company Name <accounts@company.com>"  (defaults to SMTP_USER)
  * =========================================================
  */
 
@@ -26,35 +42,101 @@ export const INVOICE_MAIL_SUBJECT = "Pre-Commissioning Check List, Invoice & Dis
 const MAIL_SENT_ACTION = "INVOICE_MAIL_SENT";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Sent through Brevo's HTTPS API (port 443). Render's free plan blocks SMTP ports, so SMTP cannot be used there.
-// .env:  BREVO_API_KEY      API key from Brevo (SMTP & API -> API Keys)
-//        MAIL_FROM_EMAIL    a sender address verified in Brevo (Senders, Domains & Dedicated IPs)
-//        MAIL_FROM_NAME     optional, default "ETRICA POWER"
-const BREVO_URL = "https://api.brevo.com/v3/smtp/email";
-
-async function brevoSend({ to, subject, text, html, attachments }) {
-  const apiKey = (process.env.BREVO_API_KEY || "").trim();
-  const senderEmail = (process.env.MAIL_FROM_EMAIL || "").trim();
-  if (!apiKey || !senderEmail) {
-    const err = new Error("BREVO_API_KEY / MAIL_FROM_EMAIL are not set");
-    err.code = "MAIL_NOT_CONFIGURED";
-    throw err;
+// "a@x.com, b@y.com; c@z.com" -> { list: [...unique valid], invalid: [...] }
+export function parseEmailList(value) {
+  const parts = String(value ?? "").split(/[\s,;]+/).map((v) => v.trim()).filter(Boolean);
+  const list = [];
+  const invalid = [];
+  for (const p of parts) {
+    if (!EMAIL_RE.test(p)) invalid.push(p);
+    else if (!list.some((x) => x.toLowerCase() === p.toLowerCase())) list.push(p);
   }
+  return { list, invalid };
+}
+
+let transporter = null;
+function getTransporter() {
+  if (transporter) return transporter;
+  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS } = process.env;
+  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return null;
+  const port = Number(SMTP_PORT) || 587;
+  transporter = nodemailer.createTransport({
+    host: SMTP_HOST,
+    port,
+    secure: port === 465,
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 60000,
+    auth: { user: SMTP_USER.trim(), pass: SMTP_PASS.replace(/\s+/g, "") },
+  });
+  return transporter;
+}
+
+// ---------------------------------------------------------------------------
+// BREVO (HTTPS API, port 443)
+// ---------------------------------------------------------------------------
+const BREVO_URL = "https://api.brevo.com/v3/smtp/email";
+const BREVO_MAX_ATTACHMENT_BYTES = 14 * 1024 * 1024; // Brevo allows 20 MB per mail in total, base64 adds about a third
+
+const brevoKey = () => String(process.env.BREVO_API_KEY || "").trim();
+
+// "ETRICA POWER <care@etricapower.com>"  ->  { name, email }
+function parseFrom(value) {
+  const m = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(String(value || ""));
+  if (m) return { name: m[1].trim(), email: m[2].trim() };
+  const email = String(value || "").trim();
+  return EMAIL_RE.test(email) ? { name: "", email } : null;
+}
+
+function brevoSender() {
+  const email = String(process.env.MAIL_FROM_EMAIL || "").trim();
+  const name = String(process.env.MAIL_FROM_NAME || "ETRICA POWER").trim();
+  if (email) return { name, email };
+  const fromEnv = parseFrom(process.env.MAIL_FROM) || parseFrom(process.env.SMTP_USER);
+  return fromEnv ? { name: fromEnv.name || name, email: fromEnv.email } : null;
+}
+
+const attachmentBuffer = (a) => (a.content ? Buffer.from(a.content) : fs.readFileSync(a.path));
+
+export function buildBrevoPayload({ sender, to, cc, bcc, subject, text, html, attachments }) {
+  const toList = parseEmailList(to).list;
+  const lower = (list) => list.map((x) => x.toLowerCase());
+  // Brevo rejects an address that is listed twice, so CC / BCC drop what is already in To (and BCC what is in CC).
+  const ccList = parseEmailList(cc).list.filter((x) => !lower(toList).includes(x.toLowerCase()));
+  const bccList = parseEmailList(bcc).list.filter((x) => ![...lower(toList), ...lower(ccList)].includes(x.toLowerCase()));
+  const asRecipients = (list) => list.map((email) => ({ email }));
+
+  const files = attachments.map((a) => ({ name: a.filename, buf: attachmentBuffer(a) }));
+  const total = files.reduce((sum, f) => sum + f.buf.length, 0);
+  if (total > BREVO_MAX_ATTACHMENT_BYTES) {
+    throw new Error(`Mail attachments are too big (${(total / 1024 / 1024).toFixed(1)} MB, max ${BREVO_MAX_ATTACHMENT_BYTES / 1024 / 1024} MB)`);
+  }
+
+  return {
+    sender,
+    to: asRecipients(toList),
+    ...(ccList.length ? { cc: asRecipients(ccList) } : {}),
+    ...(bccList.length ? { bcc: asRecipients(bccList) } : {}),
+    subject,
+    textContent: text,
+    htmlContent: html,
+    ...(files.length ? { attachment: files.map((f) => ({ name: f.name, content: f.buf.toString("base64") })) } : {}),
+  };
+}
+
+async function brevoSend(mail) {
   const res = await fetch(BREVO_URL, {
     method: "POST",
-    headers: { "api-key": apiKey, "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({
-      sender: { name: (process.env.MAIL_FROM_NAME || "ETRICA POWER").trim(), email: senderEmail },
-      to: [{ email: to }],
-      subject,
-      htmlContent: html,
-      textContent: text,
-      attachment: attachments.map((a) => ({ name: a.filename, content: a.content.toString("base64") })),
-    }),
+    headers: { "api-key": brevoKey(), "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(buildBrevoPayload(mail)),
+    signal: AbortSignal.timeout(60000),
   });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`Brevo ${res.status}: ${body.slice(0, 300)}`);
+  const body = await res.text();
+  if (!res.ok) throw new Error(`Brevo ${res.status}: ${body}`);
+  try {
+    return JSON.parse(body);
+  } catch {
+    return {};
   }
 }
 
@@ -64,7 +146,7 @@ const esc = (v) =>
 // ---------------------------------------------------------------------------
 // MAIL BODY - edit the wording here (plain text; links and e-mail ids become clickable in the HTML version).
 // ---------------------------------------------------------------------------
-const MAIL_BODY = `Dear Sir,
+export const MAIL_BODY = `Dear Sir,
 
 Greetings from ETRICA POWER!
 
@@ -103,12 +185,12 @@ Thank you and have a good day!
 
 Best Regards,`;
 
-function buildBody() {
-  const html = esc(MAIL_BODY)
+function buildBody(bodyText = MAIL_BODY) {
+  const html = esc(bodyText)
     .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>')
     .replace(/([\w.+-]+@[\w-]+\.[\w.-]+)/g, '<a href="mailto:$1">$1</a>')
     .replace(/\n/g, "<br/>");
-  return { text: MAIL_BODY, html: `<div style="font-family:Arial,sans-serif;font-size:14px">${html}</div>` };
+  return { text: bodyText, html: `<div style="font-family:Arial,sans-serif;font-size:14px">${html}</div>` };
 }
 
 // Fixed files attached to EVERY invoice mail (Pre-Commissioning Checklist, SOP to register a Sungrow complaint ...).
@@ -117,12 +199,14 @@ const STATIC_ATTACHMENTS_DIR =
   process.env.MAIL_ATTACHMENTS_DIR ||
   path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "assets", "mail-attachments");
 
+export const staticAttachmentNames = () => staticAttachments().map((a) => a.filename);
+
 function staticAttachments() {
   try {
     return fs
       .readdirSync(STATIC_ATTACHMENTS_DIR, { withFileTypes: true })
       .filter((f) => f.isFile() && !f.name.startsWith(".") && !/^readme\.txt$/i.test(f.name))
-      .map((f) => ({ filename: f.name, content: fs.readFileSync(path.join(STATIC_ATTACHMENTS_DIR, f.name)) }));
+      .map((f) => ({ filename: f.name, path: path.join(STATIC_ATTACHMENTS_DIR, f.name) }));
   } catch {
     return [];
   }
@@ -132,6 +216,16 @@ const extOf = (key) => {
   const m = /\.([a-z0-9]{1,5})$/i.exec(String(key || ""));
   return m ? `.${m[1].toLowerCase()}` : "";
 };
+
+// When the last invoice mail of this entry was sent (null = never).
+export async function lastInvoiceMailAt(minId) {
+  const last = await prisma.auditLog.findFirst({
+    where: { entityType: "OUTWARD", entityId: minId, action: MAIL_SENT_ACTION },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  return last?.createdAt ?? null;
+}
 
 export async function sendInvoiceMail({ minId, userId, warehouseId, all = false }) {
   try {
@@ -143,9 +237,18 @@ export async function sendInvoiceMail({ minId, userId, warehouseId, all = false 
       },
     });
     if (!min) return { sent: false, reason: "entry not found" };
+    const skip = (reason) => {
+      console.log(`Invoice mail skipped for ${min.outwardNumber}: ${reason}`);
+      return { sent: false, reason };
+    };
 
     const to = String(min.billToEmail || "").trim();
-    if (!EMAIL_RE.test(to)) return { sent: false, reason: "no bill to email" };
+    if (!EMAIL_RE.test(to)) return skip("no valid Bill to email");
+
+    // The mail edited with the mail button (CC / BCC / subject / body / extra files); defaults when nothing is saved.
+    const draft = await loadMailSettings();
+    const cc = parseEmailList(draft?.cc).list.join(", ");
+    const bcc = parseEmailList(draft?.bcc).list.join(", ");
 
     const docs = await prisma.document.findMany({
       where: { linkedType: "outward", linkedId: minId },
@@ -157,14 +260,25 @@ export async function sendInvoiceMail({ minId, userId, warehouseId, all = false 
     // all = true  -> every invoice of the entry (used when the Bill to email was changed: the new address gets them all).
     // all = false -> only the invoice file(s) uploaded since the last invoice mail of this entry (all of them if none was sent yet).
     if (!all) {
-      const last = await prisma.auditLog.findFirst({
-        where: { entityType: "OUTWARD", entityId: minId, action: MAIL_SENT_ACTION },
-        orderBy: { createdAt: "desc" },
-        select: { createdAt: true },
-      });
-      if (last) invoices = invoices.filter((d) => d.uploadedAt > last.createdAt);
+      const lastAt = await lastInvoiceMailAt(minId);
+      if (lastAt) invoices = invoices.filter((d) => d.uploadedAt > lastAt);
     }
-    if (!invoices.length) return { sent: false, reason: "no new invoice document" };
+    if (!invoices.length) return skip("no new invoice document");
+
+    const useBrevo = Boolean(brevoKey());
+    const mailer = useBrevo ? null : getTransporter();
+    if (!useBrevo && !mailer) {
+      console.warn("Invoice mail skipped: set BREVO_API_KEY (or SMTP_HOST / SMTP_USER / SMTP_PASS) in .env");
+      return { sent: false, reason: "mail not configured" };
+    }
+    const sender = useBrevo ? brevoSender() : null;
+    if (useBrevo && !sender) {
+      console.warn("Invoice mail skipped: set MAIL_FROM_EMAIL (a sender verified in Brevo) in .env");
+      return { sent: false, reason: "mail sender not configured" };
+    }
+
+    // Always sent as "ETRICA POWER" (MAIL_FROM / MAIL_FROM_NAME) - no user name, no Reply-To.
+    const from = process.env.MAIL_FROM || (process.env.SMTP_USER ? `"ETRICA POWER" <${process.env.SMTP_USER.trim()}>` : undefined);
 
     const attachments = [];
     for (const [i, d] of invoices.entries()) {
@@ -174,22 +288,47 @@ export async function sendInvoiceMail({ minId, userId, warehouseId, all = false 
       attachments.push({
         filename: `${base.replace(/[^\w.\- ]+/g, "_")}${extOf(d.fileKey)}`,
         content: Buffer.from(await data.arrayBuffer()),
+        contentType: d.fileType || undefined,
       });
     }
 
-    const { text, html } = buildBody();
+    // Extra documents the Account team added to this mail.
+    const extras = Array.isArray(draft?.attachments) ? draft.attachments : [];
+    for (const f of extras) {
+      const { data, error } = await supabase.storage.from(SUPABASE_BUCKET).download(f.key);
+      if (error || !data) throw new Error(`Mail attachment download failed (${f.name}): ${error?.message || "no data"}`);
+      attachments.push({ filename: f.name, content: Buffer.from(await data.arrayBuffer()), contentType: f.type || undefined });
+    }
+
+    const { text, html } = buildBody(String(draft?.body || "").trim() ? draft.body : MAIL_BODY);
     attachments.push(...staticAttachments());
-    await brevoSend({ to, subject: INVOICE_MAIL_SUBJECT, text, html, attachments });
+    const subject = String(draft?.subject || "").trim() || INVOICE_MAIL_SUBJECT;
+    console.log(`Invoice mail: sending ${min.outwardNumber} to ${to} via ${useBrevo ? "Brevo" : "SMTP"} (${attachments.length} attachment(s))`);
+    if (useBrevo) {
+      await brevoSend({ sender, to, cc, bcc, subject, text, html, attachments });
+    } else {
+      await mailer.sendMail({
+        from,
+        to,
+        ...(cc ? { cc } : {}),
+        ...(bcc ? { bcc } : {}),
+        subject,
+        text,
+        html,
+        attachments,
+      });
+    }
 
     await recordAuditLog(prisma, {
       entityType: "OUTWARD",
       entityId: minId,
       entityNumber: min.outwardNumber,
       action: MAIL_SENT_ACTION,
-      description: `Invoice mail sent to ${to}`,
+      description: `Invoice mail sent to ${to}${cc ? ` (CC: ${cc})` : ""}`,
       userId,
       warehouseId: warehouseId ?? null,
     });
+    console.log(`Invoice mail: sent ${min.outwardNumber} to ${to}`);
     return { sent: true };
   } catch (err) {
     console.error("Invoice mail failed:", err);

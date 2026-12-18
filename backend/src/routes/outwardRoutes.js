@@ -25,6 +25,7 @@ import {
   createOutwardCompany,
   listOutwardHistory,
 } from "../controllers/outwardController.js";
+import { getMailSettings, saveMailSettingsHandler, downloadMailFile } from "../controllers/outwardMailController.js";
 import { uploadOutwardDocument } from "../controllers/documentController.js";
 import authenticate from "../middleware/authenticate.js";
 import authorize from "../middleware/authorize.js";
@@ -58,6 +59,11 @@ router.use(loadEntryPermissions);
 router.get("/", listOutward);
 // KPI cards of the list page. Must stay above "/:id".
 router.get("/summary", getOutwardSummary);
+// Mail editor (mail button on the list page): CC / BCC / subject / body / extra files for the automatic invoice mail.
+// One setting for the whole app. Must stay above "/:id".
+router.get("/mail-settings", authorize("SUPER_ADMIN", "SALES"), getMailSettings);
+router.put("/mail-settings", authorize("SUPER_ADMIN", "SALES"), upload.array("files", 5), saveMailSettingsHandler);
+router.get("/mail-settings/file", authorize("SUPER_ADMIN", "SALES"), downloadMailFile);
 router.get("/models", listOutwardModels);
 // Available stock per model - feeds the outward form dropdown. Must stay above "/:id".
 router.get("/stock", listOutwardStock);

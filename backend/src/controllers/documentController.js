@@ -2,6 +2,7 @@ import prisma from "../config/prisma.js";
 import { getWarehouseCompanies, allCompaniesInactive, sharesCompany } from "../utils/warehouseCompanies.js";
 import { supabase, SUPABASE_BUCKET } from "../config/supabase.js";
 import { recordAuditLog } from "../utils/auditLog.js";
+import { sendInvoiceMail } from "../utils/invoiceMail.js";
 import { fileLinkPath, wantsPermanentLink } from "../utils/fileLinks.js";
 import { isFinanceSide, getUserCompanyIds, getManagerCompanyIds, WAREHOUSE_VISIBLE_STATUSES, STATUS, outwardFolder, isAccountDocCategory, isInvoiceDocCategory, hasReleaseDocument, ACCOUNT_DOC_STATUSES, isApprovedStatus, isDispatchedStatus, syncApprovedStage } from "../utils/outwardWorkflow.js";
  
@@ -238,6 +239,12 @@ async function uploadLinkedDocument(req, res, linkedType) {
       } catch (err) {
         console.error("Release after Account document upload failed:", err);
       }
+    }
+
+    // Super admin added / replaced an invoice directly: mail it to the Bill to email (background, never fails the upload).
+    if (superAdminAccountDoc && isInvoiceDocCategory(category)) {
+      sendInvoiceMail({ minId: id, userId: req.user.id, warehouseId: entry.warehouseId })
+        .catch((err) => console.error("Invoice mail (document upload) failed:", err));
     }
 
     // The audit log write doesn't need to hold up the response - the upload
