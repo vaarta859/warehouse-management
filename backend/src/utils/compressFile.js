@@ -142,12 +142,18 @@ export async function compressUploadedFile(file) {
     let result = null;
     if (/^image\/(jpeg|png|webp)$/.test(file.mimetype)) result = await compressImage(file);
     else if (file.mimetype === "application/pdf") result = await compressPdf(file);
+    const kb = (n) => `${Math.round(n / 1024)} KB`;
     if (!result) {
+      console.log(`[compress] ${file.originalname}: not compressed (${libs.sharp === null || libs["pdf-lib"] === null ? "sharp / pdf-lib not installed" : "unsupported type"})`);
       return file;
     }
     if (result.buffer.length >= file.size * (1 - MIN_SAVING)) {
+      const st = file.pdfStats;
+      const why = st ? ` - PDF has ${st.images} picture(s), ${st.shrunk} shrunk, ${st.otherFormat} in a format that can't be shrunk` : "";
+      console.log(`[compress] ${file.originalname}: already small, kept as uploaded (${kb(file.size)})${why}`);
       return file;
     }
+    console.log(`[compress] ${file.originalname}: ${kb(file.size)} -> ${kb(result.buffer.length)}`);
 
     file.buffer = result.buffer;
     file.size = result.buffer.length;
