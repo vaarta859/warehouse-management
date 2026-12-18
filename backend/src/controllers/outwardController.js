@@ -5,6 +5,7 @@ import { supabase, SUPABASE_BUCKET } from "../config/supabase.js";
 import { recordAuditLog, recordAuditLogs, diffFields, diffItems, describeItem } from "../utils/auditLog.js";
 import { storeOutwardFiles } from "./documentController.js";
 import { outwardFolder, tempProofFolder } from "../utils/outwardWorkflow.js";
+import { sendInvoiceMail } from "../utils/invoiceMail.js";
 import { fileLinkPath, wantsPermanentLink } from "../utils/fileLinks.js";
 import { findUnknownProducts, unknownProductsMessage, withSerialModes } from "../utils/productCatalog.js";
 import { getWarehouseStock, getWarehouseStockBreakdown, stockKey, OUTWARD_STOCK_SOURCES, findShortages, shortageMessage, effectiveOutwardQty } from "../utils/stock.js";
@@ -1161,6 +1162,13 @@ export async function updateOutward(req, res) {
       },
     });
     const documents = await prisma.document.findMany({ where: { linkedType: "outward", linkedId: id }, orderBy: { uploadedAt: "desc" } });
+    // Update button: mail a new invoice (uploaded since the last mail) to the Bill to email. If the Bill to email was
+    // changed in this update, the NEW address gets every invoice of the entry.
+    const normEmail = (v) => String(v || "").trim().toLowerCase();
+    const billToEmailChanged = normEmail(existing.billToEmail) !== normEmail(result?.billToEmail);
+    sendInvoiceMail({ minId: id, userId: req.user.id, warehouseId: existing.warehouseId, all: billToEmailChanged })
+      .catch((err) => console.error("Invoice mail (update) failed:", err));
+
     return res.json({ message: sentForApproval ? "Outward entry saved and sent for account approval" : "Outward entry updated successfully", data: finishFor(req, result, documents) });
   } catch (error) {
     console.error("Update outward error:", error);
@@ -1844,6 +1852,11 @@ export async function saveAccountDocuments(req, res) {
     }
     recordAuditLogs(prisma, entries).catch((err) => console.error("Audit log (account documents) failed:", err));
 
+    // Mail the new invoice to "Bill to - Email" (only when that email exists and an invoice was uploaded since the last
+    // mail). Runs in the background, so a mail problem never fails Account's Submit.
+    sendInvoiceMail({ minId: id, userId: req.user.id, warehouseId: existing.warehouseId })
+      .catch((err) => console.error("Invoice mail (account documents) failed:", err));
+
     const [result, documents] = await Promise.all([
       prisma.min.findUnique({
         where: { id },
@@ -1860,6 +1873,30 @@ export async function saveAccountDocuments(req, res) {
   } catch (error) {
     console.error("Save account documents error:", error);
     return res.status(error.status || 500).json({ message: error.message || "Failed to save documents" });
+  }
+}
+
+// Removes EVERY file left in a storage folder (and its sub-folders). Used when an outward entry is deleted so no
+// document, dispatch / receiving copy, invoice, PI or payment proof of that entry stays behind in storage.
+async function removeStorageFolder(prefix) {
+  const folder = String(prefix).replace(/\/+$/, "");
+  const keys = [];
+  const walk = async (dir) => {
+    for (let offset = 0; ; offset += 100) {
+      const { data, error } = await supabase.storage.from(SUPABASE_BUCKET).list(dir, { limit: 100, offset });
+      if (error || !data?.length) break;
+      for (const f of data) {
+        const full = `${dir}/${f.name}`;
+        if (f.id) keys.push(full);          // a file
+        else await walk(full);              // a folder
+      }
+      if (data.length < 100) break;
+    }
+  };
+  await walk(folder);
+  if (keys.length) {
+    const { error } = await supabase.storage.from(SUPABASE_BUCKET).remove(keys);
+    if (error) throw new Error(error.message);
   }
 }
 
@@ -1903,6 +1940,12 @@ export async function deleteOutward(req, res) {
       await tx.min.update({ where: { id }, data: { items: { deleteMany: {} }, referenceDocuments: { deleteMany: {} } } });
       await tx.min.delete({ where: { id } });
     });
+
+    // Sweep the entry's storage folders too: whatever is still there (a document whose row was already gone,
+    // a temporary upload ...) is removed, so nothing of the entry is left. Best effort - the entry is already deleted.
+    for (const folder of [outwardFolder(existing.outwardNumber), tempProofFolder(id)]) {
+      await removeStorageFolder(folder).catch((err) => console.error("Outward folder cleanup failed:", folder, err.message));
+    }
 
     await recordAuditLog(prisma, {
       entityType: "OUTWARD", entityId: id, entityNumber: existing.outwardNumber,

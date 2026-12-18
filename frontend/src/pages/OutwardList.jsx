@@ -30,6 +30,7 @@ import {
 } from "../features/outward/outwardSlice";
 import { formatOutwardEntry, getStatusStyle, formatMoney } from "../features/outward/outwardHelpers";
 import HistoryPanel from "../features/shared/HistoryPanel";
+import OutwardMailFab from "../components/OutwardMailFab";
 
 const filters = ["All types", "Sales", "Service", "Repair", "Damage/Scrap"];
 
@@ -721,7 +722,8 @@ export default function Outward() {
         )}
       </main>
 
-     
+      {/* Mail editor button (Sales / Super admin): drag it anywhere; opens only when you want to change the mail. */}
+      <OutwardMailFab />
     </div>
   );
 }

@@ -176,6 +176,8 @@ export default function OutwardForm() {
   // A warehouse manager the Super admin allowed to "Update outward" on this warehouse may edit the entry at any stage
   // (the server tells us in `permissions.canUpdate`). Company change and the dispatch section stay Super-admin-only.
   const [managerCanUpdate, setManagerCanUpdate] = useState(false);
+  // Has the warehouse manager submitted the transportation details? (declared before it is used below)
+  const [transportSubmitted, setTransportSubmitted] = useState(false);
   const alreadyApproved = isEdit && ["PENDING_DISPATCH", "TRANSPORT_PENDING", "DOCS_PENDING", "READY_FOR_DISPATCH"].includes(entryStatus);
   // Super admin / allowed manager updating an entry whose transportation is submitted, or that is shipped / delivered:
   // the save keeps the approval (the server does not send it to Account again), so the button just says Update.
@@ -194,7 +196,6 @@ export default function OutwardForm() {
   const [driverContact, setDriverContact] = useState("");
   // Transportation details are frozen once Account has uploaded its documents (the server refuses changes too).
   const [transportLocked, setTransportLocked] = useState(false);
-  const [transportSubmitted, setTransportSubmitted] = useState(false);
   const [dispatchRemarks, setDispatchRemarks] = useState("");
   const [accountRefs, setAccountRefs] = useState([newAccountRef()]);
   const [managerRefs, setManagerRefs] = useState([newManagerRef()]);
@@ -1092,6 +1093,28 @@ export default function OutwardForm() {
               )}
             </div>
           </section>
+
+          {/* Account documents on the Update page (Super admin). Normal dispatched / delivered entries get them with the
+              dispatch section below; these two cases have no dispatch section:
+                - "Dispatch directly" entries that are delivered
+                - approved entries that are not dispatched yet
+              Each file is saved as soon as it is picked; a new invoice is mailed when Update is pressed. */}
+          {isEdit && isSuperAdmin && !showDispatchSection && (
+            (dispatchDirectly && ["DISPATCHED", "DELIVERED"].includes(entryStatus)) || alreadyApproved
+          ) && (
+            <OutwardDocuments
+              outwardId={editId}
+              documents={(currentOutward?.documents || []).filter((d) => isAccountDocCategory(d.docCategory))}
+              canManage
+              requiredDocuments={[]}
+              optionalDocuments={["Invoice"]}
+              addMenuTypes={["Invoice", "E-way bill", "DC challan", "Other"]}
+              otherPrefix={ACCOUNT_DOC_PREFIX}
+              showSummary={false}
+              title="Documents (Account)"
+              subtitle="Upload the invoice / e-way bill / challan. Each file is saved as soon as you pick it. Press Update to mail a new invoice to the customer."
+            />
+          )}
 
           {showDispatchSection && (
             <>

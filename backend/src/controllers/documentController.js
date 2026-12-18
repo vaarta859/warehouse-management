@@ -184,12 +184,16 @@ async function uploadLinkedDocument(req, res, linkedType) {
     const permission = linkedType === "grn" ? "canInward" : "canOutward";
     const entry = await assertLinkedEntryAccess(req, linkedType, id, permission);
 
-    // Dispatch documents are saved only once the entry has been dispatched.
-    if (linkedType === "outward" && !isDispatchedStatus(entry.status)) {
+    const category = sanitizeCategory(req.body.docCategory);
+
+    // Dispatch documents are saved only once the entry has been dispatched. The one exception: the Super admin can
+    // add / replace an ACCOUNT document (invoice, e-way bill, challan, other) of an approved, not yet dispatched entry.
+    const superAdminAccountDoc =
+      linkedType === "outward" && req.user.role === "SUPER_ADMIN" && isAccountDocCategory(category) && isApprovedStatus(entry.status);
+    if (linkedType === "outward" && !isDispatchedStatus(entry.status) && !superAdminAccountDoc) {
       return res.status(409).json({ message: "Documents can be saved only after the entry is dispatched." });
     }
- 
-    const category = sanitizeCategory(req.body.docCategory);
+
     if (linkedType === "outward" && req.user.role === "WAREHOUSE_MANAGER" && isAccountDocCategory(category)) {
       return res.status(403).json({ message: "Invoice and e-way bill documents are added by the account team." });
     }
@@ -223,6 +227,19 @@ async function uploadLinkedDocument(req, res, linkedType) {
       data: { linkedType, linkedId: id, docCategory: category, fileKey: data.path, fileType, fileSize, uploadedById: req.user.id },
     });
  
+    // An Account document added to an approved, undispatched entry releases it, like Account's own Submit does:
+    // "Dispatch directly" entries are delivered, others go to the warehouse manager's dispatch form once the
+    // transportation details are in.
+    if (superAdminAccountDoc) {
+      try {
+        const m = await prisma.min.findUnique({ where: { id }, select: { directDispatch: true, transportSubmittedAt: true } });
+        const target = m?.directDispatch ? STATUS.DELIVERED : m?.transportSubmittedAt ? STATUS.READY_FOR_DISPATCH : null;
+        if (target) await prisma.min.updateMany({ where: { id, status: { in: ACCOUNT_DOC_STATUSES } }, data: { status: target } });
+      } catch (err) {
+        console.error("Release after Account document upload failed:", err);
+      }
+    }
+
     // The audit log write doesn't need to hold up the response - the upload
     // already succeeded and the document row is already saved, so let the
     // caller move on and finish logging in the background. Failures here
